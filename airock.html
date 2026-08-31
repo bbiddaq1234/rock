@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 웹캠 가위바위보 게임</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0f9ff',
+                            500: '#06b6d4',
+                            600: '#0284c7',
+                            900: '#0c4a6e',
+                        }
+                    },
+                    animation: {
+                        'bounce-short': 'bounce 0.6s ease-in-out 2',
+                        'pulse-fast': 'pulse 0.8s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Canvas Confetti -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <!-- MediaPipe Hands & Camera Utils -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700;800&display=swap');
+        body {
+            font-family: 'Pretendard', sans-serif;
+        }
+        .webcam-mirror {
+            transform: scaleX(-1);
+        }
+        .neon-border {
+            box-shadow: 0 0 15px rgba(6, 182, 212, 0.4);
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col justify-between selection:bg-cyan-500 selection:text-white">
+
+    <header class="w-full glass-panel sticky top-0 z-40 px-4 py-3 border-b border-slate-800">
+        <div class="max-w-7xl mx-auto flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="p-2 bg-cyan-500/20 text-cyan-400 rounded-xl border border-cyan-500/30">
+                    <i data-lucide="bot" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h1 class="font-extrabold text-xl tracking-tight bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
+                        AI Vision 가위바위보
+                    </h1>
+                    <p class="text-xs text-slate-400">카메라 손인식 기반 AI 대결 챔피언십</p>
+                </div>
+            </div>
+
+            <div class="flex items-center space-x-2 sm:space-x-4">
+                <!-- Mode Selector -->
+                <select id="gameModeSelect" class="bg-slate-900 border border-slate-700 text-xs sm:text-sm text-slate-200 rounded-lg px-3 py-1.5 focus:outline-none focus:border-cyan-500">
+                    <option value="unlimited">무제한 대결</option>
+                    <option value="bo3">3전 2선승제</option>
+                    <option value="bo5">5전 3선승제</option>
+                </select>
+
+                <!-- Sound Toggle -->
+                <button id="soundToggleBtn" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition" title="소리 토글">
+                    <i data-lucide="volume-2" id="soundIcon" class="w-5 h-5"></i>
+                </button>
+
+                <!-- Reset Button -->
+                <button id="resetScoreBtn" class="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs sm:text-sm font-semibold rounded-lg transition flex items-center space-x-1">
+                    <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">초기화</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl w-full mx-auto p-4 sm:p-6 flex-grow grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        
+        <!-- Left Column: Player Webcam Feed -->
+        <section class="lg:col-span-5 flex flex-col space-y-4">
+            <div class="glass-panel rounded-2xl p-4 flex flex-col items-center relative overflow-hidden">
+                <div class="w-full flex justify-between items-center mb-3">
+                    <span class="text-sm font-bold flex items-center gap-2 text-cyan-400">
+                        <i data-lucide="user" class="w-4 h-4"></i> 플레이어 (카메라)
+                    </span>
+                    <span id="cameraStatusBadge" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
+                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+                        카메라 연결 중...
+                    </span>
+                </div>
+
+                <!-- Webcam Video Viewport Container -->
+                <div class="relative w-full aspect-video bg-slate-900 rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center shadow-inner">
+                    <video id="webcamVideo" class="absolute inset-0 w-full h-full object-cover webcam-mirror hidden" playsinline muted></video>
+                    <canvas id="outputCanvas" class="absolute inset-0 w-full h-full object-cover webcam-mirror"></canvas>
+                    
+                    <!-- Loading / Permission Overlay -->
+                    <div id="cameraLoadingOverlay" class="absolute inset-0 bg-slate-900/90 flex flex-col items-center justify-center p-6 text-center z-10 space-y-3">
+                        <i data-lucide="camera" class="w-12 h-12 text-slate-500 animate-pulse"></i>
+                        <p id="cameraLoadingText" class="text-sm text-slate-300">웹캠 권한 확인 및 AI 모델 로딩 중...</p>
+                        <button id="startCamBtn" class="hidden px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-sm rounded-lg shadow-lg transition">
+                            카메라 허용 및 시작
+                        </button>
+                    </div>
+
+                    <!-- Live Detected Hand Gesture Overlay -->
+                    <div class="absolute bottom-3 left-3 bg-slate-950/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-700/60 flex items-center space-x-2">
+                        <span class="text-xs text-slate-400">감지 상태:</span>
+                        <span id="currentGestureLabel" class="text-sm font-extrabold text-cyan-300 flex items-center gap-1">
+                            ✋ 감지 대기 중
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Recognition Guide -->
+                <div class="w-full mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                    <div class="p-2 rounded-lg bg-slate-900/60 border border-slate-800">
+                        <div class="text-lg">✊</div>
+                        <div class="text-slate-400 font-medium">바위 (주먹)</div>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/60 border border-slate-800">
+                        <div class="text-lg">✌️</div>
+                        <div class="text-slate-400 font-medium">가위 (검지+중지)</div>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/60 border border-slate-800">
+                        <div class="text-lg">🖐️</div>
+                        <div class="text-slate-400 font-medium">보 (보자기)</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Center/Main Column: Game Control & Versus Arena -->
+        <section class="lg:col-span-7 flex flex-col space-y-4">
+            
+            <!-- Score Board Card -->
+            <div class="glass-panel rounded-2xl p-4 sm:p-6 flex items-center justify-between relative overflow-hidden">
+                <!-- Player Score -->
+                <div class="flex flex-col items-center w-1/3">
+                    <span class="text-xs sm:text-sm font-bold text-cyan-400 uppercase tracking-wider">Player</span>
+                    <span id="playerScore" class="text-4xl sm:text-5xl font-black text-white mt-1">0</span>
+                    <span id="playerStreakText" class="text-[10px] sm:text-xs text-cyan-400/80 mt-1 font-semibold">0연승 중</span>
+                </div>
+
+                <!-- VS Divider & Status -->
+                <div class="flex flex-col items-center justify-center w-1/3 text-center">
+                    <div id="matchRoundBadge" class="text-xs px-3 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-semibold mb-2">
+                        라운드 1
+                    </div>
+                    <span class="text-2xl sm:text-3xl font-black italic bg-gradient-to-r from-cyan-400 via-purple-400 to-pink-500 bg-clip-text text-transparent">
+                        VS
+                    </span>
+                    <div class="text-[11px] text-slate-400 mt-1">
+                        무승부: <span id="drawScore" class="font-bold text-slate-200">0</span>
+                    </div>
+                </div>
+
+                <!-- AI Score -->
+                <div class="flex flex-col items-center w-1/3">
+                    <span class="text-xs sm:text-sm font-bold text-purple-400 uppercase tracking-wider">AI Bot</span>
+                    <span id="aiScore" class="text-4xl sm:text-5xl font-black text-white mt-1">0</span>
+                    <span class="text-[10px] sm:text-xs text-purple-400/80 mt-1 font-semibold">알고리즘 v2.0</span>
+                </div>
+            </div>
+
+            <!-- Arena / Action Screen -->
+            <div class="glass-panel rounded-2xl p-6 flex flex-col items-center justify-between min-h-[280px] relative overflow-hidden">
+                
+                <!-- Arena State Overlay / Result Text -->
+                <div id="gameStatusBanner" class="text-center transition-all duration-300">
+                    <h2 id="matchResultTitle" class="text-2xl sm:text-3xl font-black text-slate-100">
+                        준비 되셨나요?
+                    </h2>
+                    <p id="matchResultSubtext" class="text-xs sm:text-sm text-slate-400 mt-1">
+                        아래 버튼을 눌러 AI와의 가위바위보 대결을 시작하세요!
+                    </p>
+                </div>
+
+                <!-- Arena Choice Showcase -->
+                <div class="w-full my-6 flex items-center justify-around">
+                    <!-- Player Choice Showcase Card -->
+                    <div class="flex flex-col items-center">
+                        <div id="playerHandCard" class="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-slate-900/80 border-2 border-slate-800 flex items-center justify-center text-4xl sm:text-5xl shadow-lg transition-transform duration-300">
+                            ❓
+                        </div>
+                        <span class="text-xs font-semibold text-slate-400 mt-2">나의 선택</span>
+                    </div>
+
+                    <!-- Countdown Display -->
+                    <div class="flex flex-col items-center justify-center">
+                        <div id="countdownCircle" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-cyan-500/10 border-2 border-cyan-500/30 flex items-center justify-center text-2xl sm:text-3xl font-black text-cyan-400 shadow-neon">
+                            READY
+                        </div>
+                    </div>
+
+                    <!-- AI Choice Showcase Card -->
+                    <div class="flex flex-col items-center">
+                        <div id="aiHandCard" class="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-slate-900/80 border-2 border-slate-800 flex items-center justify-center text-4xl sm:text-5xl shadow-lg transition-transform duration-300">
+                            🤖
+                        </div>
+                        <span class="text-xs font-semibold text-slate-400 mt-2">AI 선택</span>
+                    </div>
+                </div>
+
+                <!-- Action Controls -->
+                <div class="w-full flex justify-center">
+                    <button id="playRoundBtn" class="w-full sm:w-2/3 py-3.5 px-6 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-extrabold text-base sm:text-lg rounded-xl shadow-lg shadow-cyan-500/25 active:scale-95 transition flex items-center justify-center space-x-2">
+                        <i data-lucide="play" class="w-5 h-5 fill-current"></i>
+                        <span>대결 시작 (가위...바위...보!)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Match History Stats -->
+            <div class="glass-panel rounded-2xl p-4">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                        <i data-lucide="history" class="w-4 h-4 text-cyan-400"></i> 최근 게임 기록
+                    </h3>
+                    <span id="winRateText" class="text-xs font-semibold text-cyan-400">승률: 0%</span>
+                </div>
+                
+                <div id="historyList" class="space-y-2 max-h-36 overflow-y-auto pr-1 text-xs">
+                    <div class="text-center py-4 text-slate-500">아직 진행된 게임이 없습니다.</div>
+                </div>
+            </div>
+
+        </section>
+    </main>
+
+    <footer class="w-full border-t border-slate-900 py-4 px-6 text-center text-xs text-slate-500 glass-panel mt-auto">
+        <p>AI Web Camera Rock Paper Scissors Game &bull; Built with MediaPipe & Web Audio API</p>
+    </footer>
+
+    <script>
+        class SoundFX {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+            }
+
+            playTone(freq, type, duration, delay = 0) {
+                if (this.muted) return;
+                try {
+                    this.init();
+                    setTimeout(() => {
+                        const osc = this.ctx.createOscillator();
+                        const gain = this.ctx.createGain();
+                        osc.type = type;
+                        osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                        gain.gain.setValueAtTime(0.15, this.ctx.currentTime);
+                        gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                        osc.connect(gain);
+                        gain.connect(this.ctx.destination);
+                        osc.start();
+                        osc.stop(this.ctx.currentTime + duration);
+                    }, delay);
+                } catch (e) { console.error(e); }
+            }
+
+            playTick() { this.playTone(520, 'sine', 0.1); }
+            playShoot() { this.playTone(880, 'triangle', 0.2); }
+            playWin() {
+                this.playTone(523.25, 'sine', 0.15, 0);   // C5
+                this.playTone(659.25, 'sine', 0.15, 120); // E5
+                this.playTone(783.99, 'sine', 0.15, 240); // G5
+                this.playTone(1046.50, 'sine', 0.4, 360); // C6
+            }
+            playLose() {
+                this.playTone(300, 'sawtooth', 0.2, 0);
+                this.playTone(220, 'sawtooth', 0.35, 150);
+            }
+            playDraw() {
+                this.playTone(440, 'sine', 0.12, 0);
+                this.playTone(440, 'sine', 0.12, 120);
+            }
+        }
+
+        const sound = new SoundFX();
+
+        const GESTURES = {
+            ROCK: { name: '바위', emoji: '✊', icon: 'fist' },
+            PAPER: { name: '보', emoji: '🖐️', icon: 'hand' },
+            SCISSORS: { name: '가위', emoji: '✌️', icon: 'scissors' },
+            UNKNOWN: { name: '감지 중...', emoji: '❓', icon: 'help-circle' }
+        };
+
+        let currentDetectedGesture = 'UNKNOWN';
+        let gameState = 'IDLE'; // IDLE, COUNTDOWN, RESULT
+        let playerScoreNum = 0;
+        let aiScoreNum = 0;
+        let drawScoreNum = 0;
+        let currentStreak = 0;
+        let currentRoundNum = 1;
+        let matchHistory = [];
+        let gestureBuffer = [];
+        const BUFFER_SIZE = 5;
+
+        // UI Element References
+        const webcamVideo = document.getElementById('webcamVideo');
+        const outputCanvas = document.getElementById('outputCanvas');
+        const canvasCtx = outputCanvas.getContext('2d');
+        const cameraLoadingOverlay = document.getElementById('cameraLoadingOverlay');
+        const cameraLoadingText = document.getElementById('cameraLoadingText');
+        const startCamBtn = document.getElementById('startCamBtn');
+        const cameraStatusBadge = document.getElementById('cameraStatusBadge');
+        const currentGestureLabel = document.getElementById('currentGestureLabel');
+
+        const playerScoreEl = document.getElementById('playerScore');
+        const aiScoreEl = document.getElementById('aiScore');
+        const drawScoreEl = document.getElementById('drawScore');
+        const playerStreakText = document.getElementById('playerStreakText');
+        const matchRoundBadge = document.getElementById('matchRoundBadge');
+        const matchResultTitle = document.getElementById('matchResultTitle');
+        const matchResultSubtext = document.getElementById('matchResultSubtext');
+        const playerHandCard = document.getElementById('playerHandCard');
+        const aiHandCard = document.getElementById('aiHandCard');
+        const countdownCircle = document.getElementById('countdownCircle');
+        const playRoundBtn = document.getElementById('playRoundBtn');
+        const gameModeSelect = document.getElementById('gameModeSelect');
+        const resetScoreBtn = document.getElementById('resetScoreBtn');
+        const soundToggleBtn = document.getElementById('soundToggleBtn');
+        const soundIcon = document.getElementById('soundIcon');
+        const historyList = document.getElementById('historyList');
+        const winRateText = document.getElementById('winRateText');
+
+        // Calculate 3D Euclidean distance between landmarks
+        function distance(p1, p2) {
+            return Math.sqrt(
+                Math.pow(p1.x - p2.x, 2) +
+                Math.pow(p1.y - p2.y, 2) +
+                Math.pow(p1.z - p2.z, 2)
+            );
+        }
+
+        // Determine extended status of fingers
+        function classifyGesture(landmarks) {
+            if (!landmarks || landmarks.length < 21) return 'UNKNOWN';
+
+            const wrist = landmarks[0];
+            
+            // Tips and MCP (knuckle) indices
+            // Thumb: tip 4, mcp 2
+            // Index: tip 8, pip 6, mcp 5
+            // Middle: tip 12, pip 10, mcp 9
+            // Ring: tip 16, pip 14, mcp 13
+            // Pinky: tip 20, pip 18, mcp 17
+
+            const isIndexExtended = distance(wrist, landmarks[8]) > distance(wrist, landmarks[6]);
+            const isMiddleExtended = distance(wrist, landmarks[12]) > distance(wrist, landmarks[10]);
+            const isRingExtended = distance(wrist, landmarks[16]) > distance(wrist, landmarks[14]);
+            const isPinkyExtended = distance(wrist, landmarks[20]) > distance(wrist, landmarks[18]);
+            const isThumbExtended = distance(wrist, landmarks[4]) > distance(wrist, landmarks[3]);
+
+            const extendedFingersCount = [isIndexExtended, isMiddleExtended, isRingExtended, isPinkyExtended].filter(Boolean).length;
+
+            // Decision Matrix
+            // Rock: 0 fingers extended (or index & middle both folded)
+            if (extendedFingersCount === 0 || (!isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended)) {
+                return 'ROCK';
+            }
+            
+            // Paper: All 4 main fingers extended (3 or 4)
+            if (extendedFingersCount >= 3 && isIndexExtended && isMiddleExtended && isRingExtended) {
+                return 'PAPER';
+            }
+
+            // Scissors: Index and Middle extended, Ring and Pinky folded
+            if (isIndexExtended && isMiddleExtended && !isRingExtended && !isPinkyExtended) {
+                return 'SCISSORS';
+            }
+
+            // Alternative Scissors variant (Thumb + Index extended)
+            if (isThumbExtended && isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended) {
+                return 'SCISSORS';
+            }
+
+            // Fallback heuristics
+            if (extendedFingersCount <= 1) return 'ROCK';
+            if (extendedFingersCount >= 4) return 'PAPER';
+
+            return 'UNKNOWN';
+        }
+
+        // Buffer smoothing to prevent gesture flickering
+        function getSmoothedGesture(rawGesture) {
+            gestureBuffer.push(rawGesture);
+            if (gestureBuffer.length > BUFFER_SIZE) gestureBuffer.shift();
+
+            const counts = {};
+            gestureBuffer.forEach(g => counts[g] = (counts[g] || 0) + 1);
+
+            let maxGesture = 'UNKNOWN';
+            let maxCount = 0;
+            for (const [g, count] of Object.entries(counts)) {
+                if (count > maxCount) {
+                    maxCount = count;
+                    maxGesture = g;
+                }
+            }
+            return maxGesture;
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.65,
+            minTrackingConfidence: 0.65
+        });
+
+        hands.onResults((results) => {
+            // Resize canvas to match video dimension
+            outputCanvas.width = webcamVideo.videoWidth || 640;
+            outputCanvas.height = webcamVideo.videoHeight || 480;
+
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+            canvasCtx.drawImage(results.image, 0, 0, outputCanvas.width, outputCanvas.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+
+                // Draw Landmarks Skeleton with custom glow aesthetics
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, { color: '#06b6d4', lineWidth: 3 });
+                drawLandmarks(canvasCtx, landmarks, { color: '#38bdf8', fillColor: '#0284c7', radius: 4 });
+
+                const rawGesture = classifyGesture(landmarks);
+                currentDetectedGesture = getSmoothedGesture(rawGesture);
+                
+                // Update Badge UI
+                const gestObj = GESTURES[currentDetectedGesture] || GESTURES.UNKNOWN;
+                currentGestureLabel.innerHTML = `${gestObj.emoji} ${gestObj.name}`;
+            } else {
+                currentDetectedGesture = 'UNKNOWN';
+                currentGestureLabel.innerHTML = `❓ 손 안보임`;
+            }
+
+            canvasCtx.restore();
+        });
+
+        async function setupWebcam() {
+            try {
+                cameraLoadingText.innerText = "웹캠 카메라에 연결하고 있습니다...";
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" }
+                });
+                webcamVideo.srcObject = stream;
+                await webcamVideo.play();
+
+                cameraLoadingOverlay.classList.add('hidden');
+                cameraStatusBadge.className = "text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1";
+                cameraStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> 카메라 작동 중`;
+
+                // Start animation processing loop
+                const camera = new Camera(webcamVideo, {
+                    onFrame: async () => {
+                        await hands.send({ image: webcamVideo });
+                    },
+                    width: 640,
+                    height: 480
+                });
+                camera.start();
+
+            } catch (err) {
+                console.error("Camera access error:", err);
+                cameraLoadingText.innerHTML = `<span class="text-rose-400 font-semibold">카메라 접근 권한이 거부되었습니다.</span><br>브라우저 카메라 허용 설정을 확인해주세요.`;
+                startCamBtn.classList.remove('hidden');
+                cameraStatusBadge.className = "text-xs px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 flex items-center gap-1";
+                cameraStatusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-400"></span> 카메라 연결 실패`;
+            }
+        }
+
+        function getAIChoice() {
+            const choices = ['ROCK', 'PAPER', 'SCISSORS'];
+            // Intelligent randomizer (70% pure random, 30% counter strategy based on player's current detected hand preview)
+            if (Math.random() < 0.3 && currentDetectedGesture !== 'UNKNOWN') {
+                if (currentDetectedGesture === 'ROCK') return 'PAPER';
+                if (currentDetectedGesture === 'PAPER') return 'SCISSORS';
+                if (currentDetectedGesture === 'SCISSORS') return 'ROCK';
+            }
+            return choices[Math.floor(Math.random() * choices.length)];
+        }
+
+        function determineWinner(player, ai) {
+            if (player === ai) return 'DRAW';
+            if (
+                (player === 'ROCK' && ai === 'SCISSORS') ||
+                (player === 'SCISSORS' && ai === 'PAPER') ||
+                (player === 'PAPER' && ai === 'ROCK')
+            ) {
+                return 'PLAYER';
+            }
+            return 'AI';
+        }
+
+        function startRound() {
+            if (gameState === 'COUNTDOWN') return;
+            sound.init();
+
+            gameState = 'COUNTDOWN';
+            playRoundBtn.disabled = true;
+            playRoundBtn.classList.add('opacity-50', 'cursor-not-allowed');
+
+            // Reset Round Displays
+            playerHandCard.innerText = '❓';
+            aiHandCard.innerText = '🤖';
+            playerHandCard.classList.remove('scale-110', 'border-cyan-400', 'border-rose-400', 'border-amber-400');
+            aiHandCard.classList.remove('scale-110', 'border-cyan-400', 'border-rose-400', 'border-amber-400');
+
+            matchResultTitle.innerText = "카메라에 손을 보여주세요!";
+            matchResultSubtext.innerText = "3초 카운트다운 동안 가위, 바위, 보 중 하나를 준비하세요.";
+
+            const sequence = [
+                { text: '가위', count: '3' },
+                { text: '바위', count: '2' },
+                { text: '보!', count: '1' }
+            ];
+
+            let step = 0;
+
+            const timer = setInterval(() => {
+                if (step < sequence.length) {
+                    countdownCircle.innerText = sequence[step].count;
+                    matchResultTitle.innerText = `${sequence[step].text}...`;
+                    sound.playTick();
+                    
+                    // Animate card pulse during count
+                    aiHandCard.innerText = ['✊', '✌️', '🖐️'][Math.floor(Math.random() * 3)];
+                    step++;
+                } else {
+                    clearInterval(timer);
+                    evaluateRound();
+                }
+            }, 800);
+        }
+
+        function evaluateRound() {
+            sound.playShoot();
+            countdownCircle.innerText = 'SHOOT!';
+
+            let finalPlayerChoice = currentDetectedGesture;
+
+            // Fallback if no hand was recognized at exact moment
+            if (finalPlayerChoice === 'UNKNOWN') {
+                const available = ['ROCK', 'PAPER', 'SCISSORS'];
+                finalPlayerChoice = available[Math.floor(Math.random() * available.length)];
+                matchResultSubtext.innerText = "⚠️ 손 감지가 모호하여 기본값이 적용되었습니다.";
+            } else {
+                matchResultSubtext.innerText = "AI와의 대결 결과가 나왔습니다!";
+            }
+
+            const aiChoice = getAIChoice();
+            const result = determineWinner(finalPlayerChoice, aiChoice);
+
+            // Display Choices
+            playerHandCard.innerText = GESTURES[finalPlayerChoice].emoji;
+            aiHandCard.innerText = GESTURES[aiChoice].emoji;
+
+            // Process Outcome
+            if (result === 'PLAYER') {
+                playerScoreNum++;
+                currentStreak++;
+                matchResultTitle.innerText = "🎉 당신의 승리입니다!";
+                matchResultTitle.className = "text-2xl sm:text-3xl font-black text-cyan-400 animate-bounce-short";
+                playerHandCard.classList.add('border-cyan-400', 'scale-110');
+                sound.playWin();
+
+                // Fire confetti on win
+                confetti({
+                    particleCount: 60,
+                    spread: 70,
+                    origin: { y: 0.7 }
+                });
+            } else if (result === 'AI') {
+                aiScoreNum++;
+                currentStreak = 0;
+                matchResultTitle.innerText = "🤖 AI의 승리입니다!";
+                matchResultTitle.className = "text-2xl sm:text-3xl font-black text-rose-400";
+                aiHandCard.classList.add('border-rose-400', 'scale-110');
+                sound.playLose();
+            } else {
+                drawScoreNum++;
+                matchResultTitle.innerText = "🤝 무승부입니다!";
+                matchResultTitle.className = "text-2xl sm:text-3xl font-black text-amber-400";
+                sound.playDraw();
+            }
+
+            // Update Score Stats
+            playerScoreEl.innerText = playerScoreNum;
+            aiScoreEl.innerText = aiScoreNum;
+            drawScoreEl.innerText = drawScoreNum;
+            playerStreakText.innerText = `${currentStreak}연승 중`;
+
+            // Append Match History
+            addHistoryRecord(finalPlayerChoice, aiChoice, result);
+
+            // Check Game Mode Win Condition
+            const mode = gameModeSelect.value;
+            let targetWins = 0;
+            if (mode === 'bo3') targetWins = 2;
+            if (mode === 'bo5') targetWins = 3;
+
+            if (targetWins > 0 && (playerScoreNum === targetWins || aiScoreNum === targetWins)) {
+                setTimeout(() => {
+                    const championshipWinner = playerScoreNum === targetWins ? "플레이어" : "AI";
+                    alert(`🏆 세트 종료! [${championshipWinner}] 가 우승했습니다! Score (${playerScoreNum}:${aiScoreNum})`);
+                    resetScores();
+                }, 500);
+            } else {
+                currentRoundNum++;
+                matchRoundBadge.innerText = `라운드 ${currentRoundNum}`;
+            }
+
+            // Reset Game State
+            gameState = 'IDLE';
+            playRoundBtn.disabled = false;
+            playRoundBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+        }
+
+        function addHistoryRecord(playerChoice, aiChoice, result) {
+            matchHistory.unshift({
+                round: currentRoundNum,
+                player: GESTURES[playerChoice].emoji,
+                ai: GESTURES[aiChoice].emoji,
+                result: result
+            });
+
+            if (matchHistory.length > 8) matchHistory.pop();
+
+            // Calculate Win Rate
+            const totalGames = playerScoreNum + aiScoreNum + drawScoreNum;
+            const winRate = totalGames > 0 ? Math.round((playerScoreNum / totalGames) * 100) : 0;
+            winRateText.innerText = `승률: ${winRate}%`;
+
+            // Render History Items
+            historyList.innerHTML = matchHistory.map(item => {
+                let badgeClass = "bg-slate-800 text-slate-300";
+                let resultLabel = "무승부";
+                if (item.result === 'PLAYER') {
+                    badgeClass = "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30";
+                    resultLabel = "승리";
+                } else if (item.result === 'AI') {
+                    badgeClass = "bg-rose-500/20 text-rose-300 border border-rose-500/30";
+                    resultLabel = "패배";
+                }
+
+                return `
+                    <div class="flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-slate-800/80">
+                        <span class="font-bold text-slate-400">R${item.round}</span>
+                        <div class="flex items-center space-x-2 text-sm">
+                            <span>나 ${item.player}</span>
+                            <span class="text-slate-600">vs</span>
+                            <span>${item.ai} AI</span>
+                        </div>
+                        <span class="px-2 py-0.5 rounded text-[10px] font-bold ${badgeClass}">
+                            ${resultLabel}
+                        </span>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function resetScores() {
+            playerScoreNum = 0;
+            aiScoreNum = 0;
+            drawScoreNum = 0;
+            currentStreak = 0;
+            currentRoundNum = 1;
+            matchHistory = [];
+
+            playerScoreEl.innerText = '0';
+            aiScoreEl.innerText = '0';
+            drawScoreEl.innerText = '0';
+            playerStreakText.innerText = '0연승 중';
+            matchRoundBadge.innerText = '라운드 1';
+            winRateText.innerText = '승률: 0%';
+            
+            playerHandCard.innerText = '❓';
+            aiHandCard.innerText = '🤖';
+            countdownCircle.innerText = 'READY';
+            matchResultTitle.innerText = '준비 되셨나요?';
+            matchResultTitle.className = "text-2xl sm:text-3xl font-black text-slate-100";
+            matchResultSubtext.innerText = '아래 버튼을 눌러 AI와의 가위바위보 대결을 시작하세요!';
+            historyList.innerHTML = `<div class="text-center py-4 text-slate-500">아직 진행된 게임이 없습니다.</div>`;
+        }
+
+        playRoundBtn.addEventListener('click', startRound);
+
+        startCamBtn.addEventListener('click', setupWebcam);
+
+        resetScoreBtn.addEventListener('click', () => {
+            if (confirm("모든 점수와 전적을 초기화하시겠습니까?")) {
+                resetScores();
+            }
+        });
+
+        soundToggleBtn.addEventListener('click', () => {
+            sound.muted = !sound.muted;
+            if (sound.muted) {
+                soundIcon.setAttribute('data-lucide', 'volume-x');
+                soundToggleBtn.classList.add('text-rose-400');
+            } else {
+                soundIcon.setAttribute('data-lucide', 'volume-2');
+                soundToggleBtn.classList.remove('text-rose-400');
+            }
+            lucide.createIcons();
+        });
+
+        gameModeSelect.addEventListener('change', () => {
+            resetScores();
+        });
+
+        // Initialize Lucide icons & launch webcam on load
+        window.addEventListener('load', () => {
+            lucide.createIcons();
+            setupWebcam();
+        });
+    </script>
+</body>
+</html>
